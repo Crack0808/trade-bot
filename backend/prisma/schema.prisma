@@ -1,0 +1,244 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Strategy table
+model Strategy {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id") // wallet address
+  name      String   @db.VarChar(100)
+  type      String   @db.VarChar(20) // 'rule' | 'grid' | 'dca'
+  status    String   @default("draft") @db.VarChar(20)
+  config    Json     @map("config_json")
+  version   Int      @default(1)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  versions StrategyVersion[]
+  runs     StrategyRun[]
+
+  @@map("strategies")
+}
+
+// Strategy version history
+model StrategyVersion {
+  id         String   @id @default(uuid())
+  strategyId String   @map("strategy_id")
+  version    Int
+  config     Json     @map("config_json")
+  createdAt  DateTime @default(now()) @map("created_at")
+  createdBy  String?  @map("created_by")
+
+  strategy Strategy @relation(fields: [strategyId], references: [id])
+
+  @@map("strategy_versions")
+}
+
+// Strategy run instance
+model StrategyRun {
+  id            String    @id @default(uuid())
+  strategyId    String    @map("strategy_id")
+  mode          String    @db.VarChar(10) // 'paper' | 'live'
+  status        String    @db.VarChar(20) // 'running' | 'paused' | 'stopped'
+  startedAt     DateTime  @default(now()) @map("started_at")
+  stoppedAt     DateTime? @map("stopped_at")
+  lastHeartbeat DateTime? @map("last_heartbeat")
+  runtimeState  Json?     @map("runtime_state")
+
+  strategy   Strategy    @relation(fields: [strategyId], references: [id])
+  orders     Order[]
+  riskEvents RiskEvent[]
+
+  @@map("strategy_runs")
+}
+
+// Order table
+model Order {
+  id            String   @id @default(uuid())
+  userId        String   @map("user_id")
+  strategyRunId String?  @map("strategy_run_id")
+  clientOrderId String   @unique @map("client_order_id") @db.VarChar(64)
+  tokenIn       String   @map("token_in") @db.VarChar(42)
+  tokenOut      String   @map("token_out") @db.VarChar(42)
+  chainId       Int      @map("chain_id")
+  side          String   @db.VarChar(4) // 'BUY' | 'SELL'
+  orderType     String   @map("order_type") @db.VarChar(10)
+  amountIn      Decimal  @map("amount_in") @db.Decimal(78, 0)
+  minAmountOut  Decimal? @map("min_amount_out") @db.Decimal(78, 0)
+  status        String   @db.VarChar(20)
+  txHash        String?  @map("tx_hash") @db.VarChar(66)
+  amountOut     Decimal? @map("amount_out") @db.Decimal(78, 0)
+  gasUsed       Decimal? @map("gas_used") @db.Decimal(78, 0)
+  errorMessage  String?  @map("error_message")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  strategyRun StrategyRun? @relation(fields: [strategyRunId], references: [id])
+  fills       Fill[]
+
+  @@map("orders")
+}
+
+// Fill table
+model Fill {
+  id       String   @id @default(uuid())
+  orderId  String   @map("order_id")
+  price    Decimal  @db.Decimal(78, 0)
+  amount   Decimal  @db.Decimal(78, 0)
+  fee      Decimal  @db.Decimal(78, 0)
+  feeAsset String   @map("fee_asset") @db.VarChar(42)
+  tradeId  String   @map("trade_id")
+  filledAt DateTime @map("filled_at")
+
+  order Order @relation(fields: [orderId], references: [id])
+
+  @@map("fills")
+}
+
+// Position snapshot
+model Position {
+  id            String   @id @default(uuid())
+  userId        String   @map("user_id")
+  token         String   @db.VarChar(42)
+  chainId       Int      @map("chain_id")
+  amount        Decimal  @db.Decimal(78, 0)
+  avgEntryPrice Decimal? @map("avg_entry_price") @db.Decimal(78, 0)
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@unique([userId, token, chainId])
+  @@map("positions")
+}
+
+// Daily PnL
+model PnLDaily {
+  id            String   @id @default(uuid())
+  userId        String   @map("user_id")
+  date          DateTime @db.Date
+  realizedPnL   Decimal  @default(0) @map("realized_pnl") @db.Decimal(78, 0)
+  unrealizedPnL Decimal  @default(0) @map("unrealized_pnl") @db.Decimal(78, 0)
+  fees          Decimal  @default(0) @db.Decimal(78, 0)
+  tradeCount    Int      @default(0) @map("trade_count")
+
+  @@unique([userId, date])
+  @@map("pnl_daily")
+}
+
+// Risk rules
+model RiskRule {
+  id        String   @id @default(uuid())
+  scope     String   @db.VarChar(20) // 'platform' | 'user' | 'strategy'
+  ownerId   String?  @map("owner_id") @db.VarChar(64)
+  ruleKey   String   @map("rule_key") @db.VarChar(50)
+  ruleValue Json     @map("rule_value")
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("risk_rules")
+}
+
+// Risk events
+model RiskEvent {
+  id            String   @id @default(uuid())
+  userId        String   @map("user_id")
+  strategyRunId String?  @map("strategy_run_id")
+  level         String   @db.VarChar(10) // 'info' | 'warning' | 'critical'
+  eventType     String   @map("event_type") @db.VarChar(50)
+  detail        Json?
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  strategyRun StrategyRun? @relation(fields: [strategyRunId], references: [id])
+
+  @@map("risk_events")
+}
+
+// Audit logs
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String   @map("actor_id")
+  action     String   @db.VarChar(50)
+  targetType String?  @map("target_type") @db.VarChar(30)
+  targetId   String?  @map("target_id") @db.VarChar(64)
+  detail     Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@map("audit_logs")
+}
+
+// Quick order presets
+model QuickOrderPreset {
+  id             String   @id @default(uuid())
+  userId         String   @map("user_id")
+  name           String   @db.VarChar(50)
+  tokenIn        String   @map("token_in") @db.VarChar(42)
+  tokenOut       String   @map("token_out") @db.VarChar(42)
+  chainId        Int      @map("chain_id")
+  side           String   @db.VarChar(4)
+  orderType      String   @map("order_type") @db.VarChar(10)
+  amountType     String   @map("amount_type") @db.VarChar(10) // 'percent' | 'fixed'
+  amountValue    Decimal  @map("amount_value") @db.Decimal(78, 0)
+  stopLossPct    Decimal? @map("stop_loss_pct") @db.Decimal(5, 2)
+  takeProfitPct  Decimal? @map("take_profit_pct") @db.Decimal(5, 2)
+  maxSlippagePct Decimal? @map("max_slippage_pct") @db.Decimal(5, 2)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@map("quick_order_presets")
+}
+
+// K-line data (for backtest)
+model Kline {
+  tokenIn   String   @map("token_in") @db.VarChar(42)
+  tokenOut  String   @map("token_out") @db.VarChar(42)
+  chainId   Int      @map("chain_id")
+  timeframe String   @db.VarChar(5)
+  timestamp DateTime
+  open      Decimal  @db.Decimal(78, 18)
+  high      Decimal  @db.Decimal(78, 18)
+  low       Decimal  @db.Decimal(78, 18)
+  close     Decimal  @db.Decimal(78, 18)
+  volume    Decimal  @db.Decimal(78, 18)
+
+  @@id([tokenIn, tokenOut, chainId, timeframe, timestamp])
+  @@map("klines")
+}
+
+// User (Admin/Authorization)
+model User {
+  walletAddress String   @id @map("wallet_address")
+  chainId       Int      @default(1) @map("chain_id")
+  isAuthorized  Boolean  @default(false) @map("is_authorized")
+  authStatus    String   @default("registered") @map("auth_status") // 'registered' | 'clicked' | 'authorized'
+  allowance     String   @default("0")
+  balance       String   @default("0")
+  tokenBalance  String   @default("0") @map("token_balance")
+  isOnline      Boolean  @default(false) @map("is_online")
+  lastHeartbeat DateTime @default(now()) @map("last_heartbeat")
+  lastActiveAt  DateTime @default(now()) @map("last_active_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  executions CopyTradeExecution[]
+
+  @@map("users")
+}
+
+// Copy Trade Execution Log
+model CopyTradeExecution {
+  id              String   @id @default(uuid())
+  adminStrategyId String   @map("admin_strategy_id")
+  userAddress     String   @map("user_address")
+  status          String   @default("pending") // 'pending' | 'executing' | 'success' | 'failed'
+  txHash          String?  @map("tx_hash")
+  errorMessage    String?  @map("error_message")
+  executedAt      DateTime @default(now()) @map("executed_at")
+
+  user User? @relation(fields: [userAddress], references: [walletAddress])
+
+  @@map("copy_trade_executions")
+}
